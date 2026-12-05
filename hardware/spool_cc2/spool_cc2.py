@@ -1,0 +1,153 @@
+"""Re-bore the 3-arm spool core so it fits the CC2 spool holder.
+
+Reads the core ("Part Studio 1 Copy 1 - Part 3.stl") from the Bambu/Orca 3MF,
+applies the 90 % scale, cuts the hub to the bore of the reference
+"Spool - 14cm" (53.0 mm) and adds a new ring around it.
+
+    python hardware/spool_cc2/spool_cc2.py my_spool.3mf
+
+Writes spool_core_cc2.stl next to this script and <input>_cc2.3mf next to the
+input (same project, core mesh replaced, scale set back to 100 %).
+"""
+import sys, os, re, zipfile
+import numpy as np, trimesh, manifold3d as mf
+
+SCALE = 0.9        # scale the core was printed at
+BORE = 53.0        # inner diameter of the reference spool (Part 1 tube)
+WALL = 2.6         # new ring wall (original hub wall at 100 %)
+CORE_MESH_ID = "9"     # mesh object of the core in 3D/3dmodel.model
+CORE_ITEM_ID = "10"    # build item that places it
+
+# Flanges ("Part Studio 1 - Part 1/2"): mesh id -> build item id
+FLANGES = {"1": "2", "5": "6"}
+# All sizes below are final (after SCALE), in mm, radius from the spool axis.
+HOLE_D = 2.6           # round holes for 1.75 mm rPET, to weave the strand
+HOLE_R_IN = 94.5       # inner ring, next to the drum: anchors the start
+HOLE_R_OUT = 107.5     # outer ring, next to the rim: anchors the end
+HOLE_N = 48            # holes per ring
+HEX_AF = 5.0           # small hex strip, across flats
+HEX_R = 101.0
+HEX_WEB = 2.2          # material between hexes
+FILL_R = (88.5, 111.5) # band of the flange that is filled solid first
+
+NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def read_mesh(xml, oid):
+    m = re.search(r'<object id="%s"[^>]*>\s*<mesh>(.*?)</mesh>' % oid, xml, re.S)
+    body = m.group(1)
+    v = np.array(re.findall(r'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', body), float)
+    f = np.array(re.findall(r'<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"', body), int)
+    return v, f, m.span(1)
+
+
+def mesh_xml(v, f):
+    out = ["<mesh>\n    <vertices>\n"]
+    out += ['     <vertex x="%.6g" y="%.6g" z="%.6g"/>\n' % tuple(p) for p in v]
+    out.append("    </vertices>\n    <triangles>\n")
+    out += ['     <triangle v1="%d" v2="%d" v3="%d"/>\n' % tuple(t) for t in f]
+    out.append("    </triangles>\n   </mesh>")
+    return "".join(out)
+
+
+def to_manifold(v, f):
+    return mf.Manifold(mf.Mesh(vert_properties=np.asarray(v, np.float32),
+                               tri_verts=np.asarray(f, np.uint32)))
+
+
+def build(v, f):
+    v = v * SCALE
+    mesh = trimesh.Trimesh(v, f)
+    # hub centre = centre of the round hole in the mid section
+    sec = mesh.section([0, 0, 1], [0, 0, 0])
+    loops = sorted(sec.discrete, key=lambda e: np.ptp(e[:, 0]))
+    hole = loops[0][:, :2]
+    A = np.c_[2 * hole, np.ones(len(hole))]
+    cx, cy, _ = np.linalg.lstsq(A, (hole ** 2).sum(1), rcond=None)[0]
+    z0, z1 = v[:, 2].min(), v[:, 2].max()
+    h = z1 - z0
+    seg = 256
+    ring = (mf.Manifold.cylinder(h, BORE / 2 + WALL, BORE / 2 + WALL, seg)
+            - mf.Manifold.cylinder(h + 2, BORE / 2, BORE / 2, seg).translate([0, 0, -1]))
+    ring = ring.translate([cx, cy, z0])
+    cut = mf.Manifold.cylinder(h + 2, BORE / 2 + WALL / 2, BORE / 2 + WALL / 2, seg) \
+        .translate([cx, cy, z0 - 1])
+    core = (to_manifold(v, f) - cut) + ring
+    out = core.to_mesh()
+    res = trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts)
+    return res, (cx, cy)
+
+
+def ring_of(shape_fn, n, r, z0):
+    parts = []
+    for i in range(n):
+        a = 360.0 * i / n
+        parts.append(shape_fn().rotate([0, 0, a + 30]).translate(
+            [r * np.cos(np.radians(a)), r * np.sin(np.radians(a)), z0]))
+    return mf.Manifold.batch_boolean(parts, mf.OpType.Add)
+
+
+def build_flange(v, f):
+    v = v * SCALE
+    r = np.hypot(v[:, 0], v[:, 1])
+    fz = v[r > 92.0, 2]          # flange plate z range (outside the drum)
+    # pad 2 um so the fill never shares a face with the old lattice (coplanar
+    # faces leave non-manifold edges)
+    z0, z1 = fz.min() - 0.002, fz.max() + 0.002
+    t = z1 - z0
+    fill = (mf.Manifold.cylinder(t, FILL_R[1], FILL_R[1], 512)
+            - mf.Manifold.cylinder(t + 2, FILL_R[0], FILL_R[0], 512).translate([0, 0, -1])
+            ).translate([0, 0, z0])
+    part = to_manifold(v, f) + fill
+    h = t + 2
+    hole = lambda: mf.Manifold.cylinder(h, HOLE_D / 2, HOLE_D / 2, 24)
+    hexa = lambda: mf.Manifold.cylinder(h, HEX_AF / np.sqrt(3), HEX_AF / np.sqrt(3), 6)
+    n_hex = int(2 * np.pi * HEX_R / (HEX_AF / np.sqrt(3) * 2 + HEX_WEB))
+    cuts = mf.Manifold.batch_boolean([
+        ring_of(hole, HOLE_N, HOLE_R_IN, z0 - 1),
+        ring_of(hole, HOLE_N, HOLE_R_OUT, z0 - 1).rotate([0, 0, 180.0 / HOLE_N]),
+        ring_of(hexa, n_hex, HEX_R, z0 - 1)], mf.OpType.Add)
+    out = (part - cuts).to_mesh()
+    return trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts), (z0, z1, n_hex)
+
+
+def main(src):
+    with zipfile.ZipFile(src) as z:
+        xml = z.read("3D/3dmodel.model").decode("utf-8")
+    v, f, span = read_mesh(xml, CORE_MESH_ID)
+    res, c = build(v, f)
+    print("hub centre %.2f %.2f, watertight %s, bbox %s" %
+          (c[0], c[1], res.is_watertight, np.round(res.extents, 2)))
+    res.export(os.path.join(HERE, "spool_core_cc2.stl"))
+
+    new = xml[:span[0] - len("<mesh>")] + mesh_xml(res.vertices, res.faces) + xml[span[1] + len("</mesh>"):]
+
+    items = [CORE_ITEM_ID]
+    for i, (mid, item) in enumerate(FLANGES.items(), 1):
+        fv, ff, fspan = read_mesh(new, mid)
+        fl, info = build_flange(fv, ff)
+        print("flange %d: plate z %.2f..%.2f, %d hexes, watertight %s, bbox %s" %
+              (i, info[0], info[1], info[2], fl.is_watertight, np.round(fl.extents, 2)))
+        fl.export(os.path.join(HERE, "spool_flange_%d_cc2.stl" % i))
+        new = new[:fspan[0] - len("<mesh>")] + mesh_xml(fl.vertices, fl.faces) + new[fspan[1] + len("</mesh>"):]
+        items.append(item)
+
+    # build items: drop the 0.9 scale (meshes are already scaled), keep
+    # orientation and position
+    def fix(m):
+        t = [float(x) for x in m.group(2).split()]
+        t[:9] = [x / SCALE for x in t[:9]]
+        return m.group(1) + " ".join("%.9g" % x for x in t) + m.group(3)
+    for item in items:
+        new = re.sub(r'(<item objectid="%s" transform=")([^"]+)(")' % item, fix, new)
+    dst = os.path.splitext(src)[0] + "_cc2.3mf"
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
+        for it in zi.infolist():
+            data = new.encode("utf-8") if it.filename == "3D/3dmodel.model" else zi.read(it)
+            zo.writestr(it, data)
+    print("wrote", dst)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -8,3 +8,7 @@ Firmware/petalot/build/esp8266.esp8266.d1_mini_clone/*
 !Firmware/petalot/build/esp8266.esp8266.d1_mini_clone/latest.json
 Packaging/
 STLs/
+
+# Python caches and editor settings
+__pycache__/
+.vscode/
