@@ -44,6 +44,9 @@ script to adjust the fit.
 
 ## 200 mm version (Elegoo spool size, fits the Sovol SH01 dryer)
 
+> Holds only about 0.45 kg (Ø153 drum, 39 mm wide). For a 1 kg spool of the
+> same size use `hardware/spool_1kg/`.
+
 ```
 python hardware/spool_cc2/spool_cc2.py my_spool.3mf --od 200
 ```
