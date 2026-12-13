@@ -4,12 +4,17 @@ Reads the core ("Part Studio 1 Copy 1 - Part 3.stl") from the Bambu/Orca 3MF,
 applies the 90 % scale, cuts the hub to the bore of the reference
 "Spool - 14cm" (53.0 mm) and adds a new ring around it.
 
-    python hardware/spool_cc2/spool_cc2.py my_spool.3mf
+    python hardware/spool_cc2/spool_cc2.py my_spool.3mf [--od 200]
 
 Writes spool_core_cc2.stl next to this script and <input>_cc2.3mf next to the
 input (same project, core mesh replaced, scale set back to 100 %).
+
+--od D shrinks the spool in X/Y only so the flanges are D mm across (200 =
+the Elegoo 1 kg cardboard spool, which fits the Sovol SH01 dryer). Width,
+plate thickness, hole size and the 53 mm bore stay the same. Outputs get an
+_od<D> suffix.
 """
-import sys, os, re, zipfile
+import sys, os, re, zipfile, argparse
 import numpy as np, trimesh, manifold3d as mf
 
 SCALE = 0.9        # scale the core was printed at
@@ -32,6 +37,12 @@ FILL_R = (88.5, 111.5) # band of the flange that is filled solid first
 
 NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 HERE = os.path.dirname(os.path.abspath(__file__))
+OD_STOCK = 229.5   # flange diameter at SCALE
+K = 1.0            # extra X/Y scale, set by --od
+
+
+def scale(v):
+    return v * np.array([SCALE * K, SCALE * K, SCALE])
 
 
 def read_mesh(xml, oid):
@@ -57,7 +68,7 @@ def to_manifold(v, f):
 
 
 def build(v, f):
-    v = v * SCALE
+    v = scale(v)
     mesh = trimesh.Trimesh(v, f)
     # hub centre = centre of the round hole in the mid section
     sec = mesh.section([0, 0, 1], [0, 0, 0])
@@ -89,37 +100,41 @@ def ring_of(shape_fn, n, r, z0):
 
 
 def build_flange(v, f):
-    v = v * SCALE
+    v = scale(v)
     r = np.hypot(v[:, 0], v[:, 1])
-    fz = v[r > 92.0, 2]          # flange plate z range (outside the drum)
+    fz = v[r > 92.0 * K, 2]          # flange plate z range (outside the drum)
     # pad 2 um so the fill never shares a face with the old lattice (coplanar
     # faces leave non-manifold edges)
     z0, z1 = fz.min() - 0.002, fz.max() + 0.002
     t = z1 - z0
-    fill = (mf.Manifold.cylinder(t, FILL_R[1], FILL_R[1], 512)
-            - mf.Manifold.cylinder(t + 2, FILL_R[0], FILL_R[0], 512).translate([0, 0, -1])
+    # outer edge pushed 0.37 mm into the rim: at some --od values it lands
+    # exactly on the rim's inner wall and leaves non-manifold edges
+    ro = FILL_R[1] * K + (0.37 if K != 1 else 0)
+    fill = (mf.Manifold.cylinder(t, ro, ro, 512)
+            - mf.Manifold.cylinder(t + 2, FILL_R[0] * K, FILL_R[0] * K, 512).translate([0, 0, -1])
             ).translate([0, 0, z0])
     part = to_manifold(v, f) + fill
     h = t + 2
     hole = lambda: mf.Manifold.cylinder(h, HOLE_D / 2, HOLE_D / 2, 24)
     hexa = lambda: mf.Manifold.cylinder(h, HEX_AF / np.sqrt(3), HEX_AF / np.sqrt(3), 6)
-    n_hex = int(2 * np.pi * HEX_R / (HEX_AF / np.sqrt(3) * 2 + HEX_WEB))
+    n_hex = int(2 * np.pi * HEX_R * K / (HEX_AF / np.sqrt(3) * 2 + HEX_WEB))
+    n_hole = int(round(HOLE_N * K))
     cuts = mf.Manifold.batch_boolean([
-        ring_of(hole, HOLE_N, HOLE_R_IN, z0 - 1),
-        ring_of(hole, HOLE_N, HOLE_R_OUT, z0 - 1).rotate([0, 0, 180.0 / HOLE_N]),
-        ring_of(hexa, n_hex, HEX_R, z0 - 1)], mf.OpType.Add)
+        ring_of(hole, n_hole, HOLE_R_IN * K, z0 - 1),
+        ring_of(hole, n_hole, HOLE_R_OUT * K, z0 - 1).rotate([0, 0, 180.0 / n_hole]),
+        ring_of(hexa, n_hex, HEX_R * K, z0 - 1)], mf.OpType.Add)
     out = (part - cuts).to_mesh()
     return trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts), (z0, z1, n_hex)
 
 
-def main(src):
+def main(src, sfx=""):
     with zipfile.ZipFile(src) as z:
         xml = z.read("3D/3dmodel.model").decode("utf-8")
     v, f, span = read_mesh(xml, CORE_MESH_ID)
     res, c = build(v, f)
     print("hub centre %.2f %.2f, watertight %s, bbox %s" %
           (c[0], c[1], res.is_watertight, np.round(res.extents, 2)))
-    res.export(os.path.join(HERE, "spool_core_cc2.stl"))
+    res.export(os.path.join(HERE, "spool_core_cc2%s.stl" % sfx))
 
     new = xml[:span[0] - len("<mesh>")] + mesh_xml(res.vertices, res.faces) + xml[span[1] + len("</mesh>"):]
 
@@ -129,7 +144,7 @@ def main(src):
         fl, info = build_flange(fv, ff)
         print("flange %d: plate z %.2f..%.2f, %d hexes, watertight %s, bbox %s" %
               (i, info[0], info[1], info[2], fl.is_watertight, np.round(fl.extents, 2)))
-        fl.export(os.path.join(HERE, "spool_flange_%d_cc2.stl" % i))
+        fl.export(os.path.join(HERE, "spool_flange_%d_cc2%s.stl" % (i, sfx)))
         new = new[:fspan[0] - len("<mesh>")] + mesh_xml(fl.vertices, fl.faces) + new[fspan[1] + len("</mesh>"):]
         items.append(item)
 
@@ -141,7 +156,7 @@ def main(src):
         return m.group(1) + " ".join("%.9g" % x for x in t) + m.group(3)
     for item in items:
         new = re.sub(r'(<item objectid="%s" transform=")([^"]+)(")' % item, fix, new)
-    dst = os.path.splitext(src)[0] + "_cc2.3mf"
+    dst = os.path.splitext(src)[0] + "_cc2%s.3mf" % sfx
     with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
         for it in zi.infolist():
             data = new.encode("utf-8") if it.filename == "3D/3dmodel.model" else zi.read(it)
@@ -150,4 +165,10 @@ def main(src):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    ap = argparse.ArgumentParser()
+    ap.add_argument("src")
+    ap.add_argument("--od", type=float, help="flange diameter in mm (default %.1f)" % OD_STOCK)
+    a = ap.parse_args()
+    if a.od:
+        K = a.od / OD_STOCK
+    main(a.src, "_od%g" % a.od if a.od else "")

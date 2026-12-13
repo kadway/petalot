@@ -41,3 +41,26 @@ Outputs `spool_core_cc2.stl`, `spool_flange_1_cc2.stl`, `spool_flange_2_cc2.stl`
 meshes replaced and their scale set back to 100 %, since the meshes already
 carry the 90 %). Change `BORE` or `WALL` at the top of the
 script to adjust the fit.
+
+## 200 mm version (Elegoo spool size, fits the Sovol SH01 dryer)
+
+```
+python hardware/spool_cc2/spool_cc2.py my_spool.3mf --od 200
+```
+
+`--od D` shrinks the whole spool in X/Y only, so the flanges are D mm across.
+200 mm matches the Elegoo 1 kg cardboard spools. The width (about 43 mm
+assembled), the plate thickness, the hole and hex sizes and the 53 mm bore
+stay the same, so it still fits the CC2 holder. The hole rings move in with the
+flange (24 holes fewer, 69 hexes) and the webs between holes and hexes drop to
+about 1.4 mm.
+
+| | Stock | `--od 200` |
+| --- | --- | --- |
+| Flange diameter | 229.5 mm | 200 mm |
+| Drum (winding) diameter | ~176 mm | ~153 mm |
+| Winding depth | ~27 mm | ~23 mm |
+| Core | 153.5 x 133.2 x 31.5 mm | 133.8 x 116.1 x 31.5 mm |
+
+Outputs: `spool_core_cc2_od200.stl`, `spool_flange_1_cc2_od200.stl`,
+`spool_flange_2_cc2_od200.stl` and `my_spool_cc2_od200.3mf`.
