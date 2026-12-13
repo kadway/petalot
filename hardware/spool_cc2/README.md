@@ -64,3 +64,15 @@ about 1.4 mm.
 
 Outputs: `spool_core_cc2_od200.stl`, `spool_flange_1_cc2_od200.stl`,
 `spool_flange_2_cc2_od200.stl` and `my_spool_cc2_od200.3mf`.
+
+### Clips
+
+The two flange drums are joined by **4 small C clips** ("Part Studio 1 Copy 1 -
+Part 4"), one through each of the 4 windows in the drums (0/90/180/270°). Every
+run writes the clip as `spool_clip_cc2.stl` (stock 90 % size, print 4); the
+3MF projects already have the 4 copies on the plate.
+
+Scaling for `--od` would make the windows 3.9 mm wide, too narrow for the
+4.28 mm clip, so the script cuts them back to the stock 4.44 mm (`WIN_*`
+constants). The same clips fit both sizes. On the 200 mm spool the drum wall is
+1.4 mm instead of 1.6 mm, so the jaws stick out about 0.2 mm.

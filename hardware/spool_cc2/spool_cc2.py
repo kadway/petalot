@@ -35,6 +35,15 @@ HEX_R = 101.0
 HEX_WEB = 2.2          # material between hexes
 FILL_R = (88.5, 111.5) # band of the flange that is filled solid first
 
+# Clips ("Part Studio 1 Copy 1 - Part 4", 4 per spool) join the two drums
+# through a window in each drum at 0/90/180/270 deg. --od narrows the windows
+# with everything else, so they are cut back to the stock width and the stock
+# clip still fits (its jaws stick out ~0.2 mm past the thinner drum wall).
+CLIP_MESH_ID = "3"
+WIN_HALF_W = 2.22      # window half width (stock, clip is 4.28 wide)
+WIN_Z = {"1": (-6.93, -3.69), "5": (3.105, 6.345)}   # window z per flange mesh
+WIN_R = (82.5, 90.5)   # radial band of the cut, scaled with K (drum 84.8..87.7)
+
 NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OD_STOCK = 229.5   # flange diameter at SCALE
@@ -99,7 +108,7 @@ def ring_of(shape_fn, n, r, z0):
     return mf.Manifold.batch_boolean(parts, mf.OpType.Add)
 
 
-def build_flange(v, f):
+def build_flange(v, f, mid):
     v = scale(v)
     r = np.hypot(v[:, 0], v[:, 1])
     fz = v[r > 92.0 * K, 2]          # flange plate z range (outside the drum)
@@ -123,6 +132,12 @@ def build_flange(v, f):
         ring_of(hole, n_hole, HOLE_R_IN * K, z0 - 1),
         ring_of(hole, n_hole, HOLE_R_OUT * K, z0 - 1).rotate([0, 0, 180.0 / n_hole]),
         ring_of(hexa, n_hex, HEX_R * K, z0 - 1)], mf.OpType.Add)
+    if K != 1:
+        wz0, wz1 = WIN_Z[mid][0] - 0.02, WIN_Z[mid][1] + 0.02   # off the old faces
+        r0, r1 = WIN_R[0] * K, WIN_R[1] * K
+        box = mf.Manifold.cube([r1 - r0, 2 * WIN_HALF_W, wz1 - wz0]).translate([r0, -WIN_HALF_W, wz0])
+        cuts = cuts + mf.Manifold.batch_boolean(
+            [box.rotate([0, 0, a]) for a in (0, 90, 180, 270)], mf.OpType.Add)
     out = (part - cuts).to_mesh()
     return trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts), (z0, z1, n_hex)
 
@@ -138,10 +153,14 @@ def main(src, sfx=""):
 
     new = xml[:span[0] - len("<mesh>")] + mesh_xml(res.vertices, res.faces) + xml[span[1] + len("</mesh>"):]
 
+    cv, cf, _ = read_mesh(xml, CLIP_MESH_ID)
+    trimesh.Trimesh(cv * SCALE, cf).export(os.path.join(HERE, "spool_clip_cc2.stl"))
+    print("clip: stock size, print 4")
+
     items = [CORE_ITEM_ID]
     for i, (mid, item) in enumerate(FLANGES.items(), 1):
         fv, ff, fspan = read_mesh(new, mid)
-        fl, info = build_flange(fv, ff)
+        fl, info = build_flange(fv, ff, mid)
         print("flange %d: plate z %.2f..%.2f, %d hexes, watertight %s, bbox %s" %
               (i, info[0], info[1], info[2], fl.is_watertight, np.round(fl.extents, 2)))
         fl.export(os.path.join(HERE, "spool_flange_%d_cc2%s.stl" % (i, sfx)))
