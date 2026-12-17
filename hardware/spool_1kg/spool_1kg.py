@@ -6,11 +6,13 @@ Two prints joined by 3 M3 screws:
 Flanges are 3 mm plates with a hex pattern, a solid rim (the dryer rollers run
 on it) and anchor holes for the filament ends. Bore 53 mm fits the CC2 holder.
 
-    python hardware/spool_1kg/spool_1kg.py
+    python hardware/spool_1kg/spool_1kg.py [--width 59]
 
 Writes spool_1kg_a / spool_1kg_b as .step/.stl/.3mf next to this script.
+--width W sets the gap between the flanges (default 43). Only part A changes, so
+only A is written, with a _w<W> suffix (spool_1kg_a_w59...); B is the same part.
 """
-import os, math
+import os, math, argparse
 import pyparsing
 pyparsing.DelimitedList = pyparsing.delimited_list   # cadquery 2.8 vs pyparsing 3.0.9
 import cadquery as cq
@@ -121,9 +123,9 @@ def part_b():
     return flange(True)
 
 
-def main():
+def main(sfx=""):
     a, b = part_a(), part_b()
-    for name, part in (("spool_1kg_a", a), ("spool_1kg_b", b)):
+    for name, part in (("spool_1kg_a" + sfx, a), ("spool_1kg_b", b))[:1 if sfx else 2]:
         cq.exporters.export(part, os.path.join(HERE, name + ".stl"), tolerance=0.03, angularTolerance=0.15)
         cq.exporters.export(part, os.path.join(HERE, name + ".step"))
         cq.exporters.export(part, os.path.join(HERE, name + ".3mf"), tolerance=0.03, angularTolerance=0.15)
@@ -136,4 +138,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--width", type=float, help="gap between the flanges in mm (default %g)" % WIDTH)
+    w = ap.parse_args().width
+    if w:
+        WIDTH = w
+    print("width %g mm between flanges, %g mm overall" % (WIDTH, WIDTH + 2 * PLATE))
+    main("_w%g" % w if w else "")
