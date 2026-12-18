@@ -13,6 +13,10 @@ input (same project, core mesh replaced, scale set back to 100 %).
 the Elegoo 1 kg cardboard spool, which fits the Sovol SH01 dryer). Width,
 plate thickness, hole size and the 53 mm bore stay the same. Outputs get an
 _od<D> suffix.
+
+--width W stretches the drums (and the core) in Z so the flanges are W mm
+apart on the inside (stock about 40 mm; the Elegoo spool is about 60). Plates,
+windows and clips keep their size. Outputs get a _w<W> suffix.
 """
 import sys, os, re, zipfile, argparse
 import numpy as np, trimesh, manifold3d as mf
@@ -48,10 +52,37 @@ NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OD_STOCK = 229.5   # flange diameter at SCALE
 K = 1.0            # extra X/Y scale, set by --od
+D = 0.0            # Z stretch per flange (and per core end), set by --width
+
+# --width: every mesh has a band of plain drum wall (no vertices) where it is
+# cut and its far end moved by D. z after SCALE, per mesh id: (split, side)
+# side -1 moves the vertices below the split down, +1 the ones above it up.
+SPLIT = {"1": [(0.0, -1)],              # plate on top, window at -6.9..-3.7
+         "5": [(-3.0, +1)],             # plate below, window at 3.1..6.3
+         "9": [(-10.0, -1), (10.0, +1)]}  # core: plain arms from 4.1 to 15.5
 
 
-def scale(v):
-    return v * np.array([SCALE * K, SCALE * K, SCALE])
+def scale(v, oid=None):
+    v = v * np.array([SCALE * K, SCALE * K, SCALE])
+    for z, side in SPLIT.get(oid, []) if D else []:
+        sel = (v[:, 2] - z) * side > 0
+        v[sel, 2] += side * D
+    return v
+
+
+def inner_width(xml):
+    """Gap between the two flange plates, assembled (drum ends butt)."""
+    out = 0.0
+    for oid in FLANGES:
+        v, _, _ = read_mesh(xml, oid)
+        v = scale(v, oid)
+        r = np.hypot(v[:, 0], v[:, 1])
+        p = v[r > 92.0 * K, 2]
+        if p.mean() > 0:     # plate on top: inner face down to drum end
+            out += p.min() - v[:, 2].min()
+        else:
+            out += v[:, 2].max() - p.max()
+    return out
 
 
 def read_mesh(xml, oid):
@@ -77,7 +108,7 @@ def to_manifold(v, f):
 
 
 def build(v, f):
-    v = scale(v)
+    v = scale(v, CORE_MESH_ID)
     mesh = trimesh.Trimesh(v, f)
     # hub centre = centre of the round hole in the mid section
     sec = mesh.section([0, 0, 1], [0, 0, 0])
@@ -109,7 +140,7 @@ def ring_of(shape_fn, n, r, z0):
 
 
 def build_flange(v, f, mid):
-    v = scale(v)
+    v = scale(v, mid)
     r = np.hypot(v[:, 0], v[:, 1])
     fz = v[r > 92.0 * K, 2]          # flange plate z range (outside the drum)
     # pad 2 um so the fill never shares a face with the old lattice (coplanar
@@ -134,6 +165,8 @@ def build_flange(v, f, mid):
         ring_of(hexa, n_hex, HEX_R * K, z0 - 1)], mf.OpType.Add)
     if K != 1:
         wz0, wz1 = WIN_Z[mid][0] - 0.02, WIN_Z[mid][1] + 0.02   # off the old faces
+        side = SPLIT[mid][0][1]
+        wz0, wz1 = wz0 + side * D, wz1 + side * D
         r0, r1 = WIN_R[0] * K, WIN_R[1] * K
         box = mf.Manifold.cube([r1 - r0, 2 * WIN_HALF_W, wz1 - wz0]).translate([r0, -WIN_HALF_W, wz0])
         cuts = cuts + mf.Manifold.batch_boolean(
@@ -145,6 +178,7 @@ def build_flange(v, f, mid):
 def main(src, sfx=""):
     with zipfile.ZipFile(src) as z:
         xml = z.read("3D/3dmodel.model").decode("utf-8")
+    print("inner width %.2f mm" % inner_width(xml))
     v, f, span = read_mesh(xml, CORE_MESH_ID)
     res, c = build(v, f)
     print("hub centre %.2f %.2f, watertight %s, bbox %s" %
@@ -187,7 +221,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("--od", type=float, help="flange diameter in mm (default %.1f)" % OD_STOCK)
+    ap.add_argument("--width", type=float, help="inner width between the flanges in mm (stock ~40)")
     a = ap.parse_args()
     if a.od:
         K = a.od / OD_STOCK
-    main(a.src, "_od%g" % a.od if a.od else "")
+    if a.width:
+        with zipfile.ZipFile(a.src) as z:
+            D = (a.width - inner_width(z.read("3D/3dmodel.model").decode("utf-8"))) / 2
+    main(a.src, ("_od%g" % a.od if a.od else "") + ("_w%g" % a.width if a.width else ""))

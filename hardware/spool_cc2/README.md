@@ -79,3 +79,30 @@ Scaling for `--od` would make the windows 3.9 mm wide, too narrow for the
 4.28 mm clip, so the script cuts them back to the stock 4.44 mm (`WIN_*`
 constants). The same clips fit both sizes. On the 200 mm spool the drum wall is
 1.4 mm instead of 1.6 mm, so the jaws stick out about 0.2 mm.
+
+## Wider version (Elegoo spool width)
+
+```
+python hardware/spool_cc2/spool_cc2.py my_spool.3mf --od 200 --width 60
+```
+
+`--width W` sets the gap between the two flange plates (stock about 40 mm,
+44.4 mm overall). The Elegoo cardboard spool is about 60 mm inside and 65 mm
+outside. Each flange drum is cut in a stretch of plain wall and its free end
+moved out by `(W - 40) / 2` (10 mm for 60), so the clip windows stay at the
+same distance from the joint and the stock clips still fit. The core is
+stretched the same way at both ends (31.5 → 51.5 mm), so it still spans the
+joint with 4.3 mm free at each plate. Plates, holes and hexes do not change.
+The cut planes are in `SPLIT`.
+
+| | `--od 200` | `--od 200 --width 60` |
+| --- | --- | --- |
+| Inner width | 40 mm | 60 mm |
+| Overall width | 44.4 mm | 64.4 mm |
+| Flange parts (height) | 21.6 / 22.8 mm | 31.6 / 32.8 mm |
+| Core height | 31.5 mm | 51.5 mm |
+| Capacity (estimate) | ~0.45 kg | ~0.7 kg |
+
+Outputs: `spool_core_cc2_od200_w60.stl`, `spool_flange_1_cc2_od200_w60.stl`,
+`spool_flange_2_cc2_od200_w60.stl` and `my_spool_cc2_od200_w60.3mf`.
+`--width` also works without `--od`.
