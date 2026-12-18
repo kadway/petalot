@@ -14,6 +14,7 @@ gauge in the filament path ahead of the extruder.
 | `filament_gauge.py` | Parametric source (CadQuery). Sizes at the top |
 | `filament_gauge.step` | Solid for CAD |
 | `filament_gauge.stl`, `.3mf` | For the slicer, flat on the plate |
+| `filament_gauge_cc2_petg.3mf` | Print-ready Elegoo Slicer project for the Centauri Carbon 2: PETG, 3 walls, 40 % gyroid, no brim, X-Y hole compensation +0.1 mm |
 
 ## Calibrate before use
 
